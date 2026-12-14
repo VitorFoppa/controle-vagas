@@ -22,10 +22,12 @@ type VagaGrafico = {
   status: string;
   modalidade: string | null;
   data_candidatura: string | null;
+  created_at: string;
 };
 
 type DashboardGraficosProps = {
   vagas: VagaGrafico[];
+  ano: number;
 };
 
 // Nomes amigáveis para os status armazenados no banco.
@@ -54,38 +56,48 @@ const cores = [
   "#dc2626",
 ];
 
-// Monta os últimos seis meses, incluindo o mês atual.
-function criarDadosMensais(vagas: VagaGrafico[]) {
-  const agora = new Date();
+// Obtém o ano e o mês de uma data considerando o fuso brasileiro.
+function obterChaveMesBrasil(data: string): string {
+  const partes = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date(data));
 
-  const meses = Array.from({ length: 6 }, (_, indice) => {
-    // Começa cinco meses antes e termina no mês atual.
-    const data = new Date(
-      agora.getFullYear(),
-      agora.getMonth() - 5 + indice,
-      1
-    );
+  const valores = Object.fromEntries(
+    partes.map(({ type, value }) => [type, value])
+  );
 
-    const ano = data.getFullYear();
-    const mes = String(data.getMonth() + 1).padStart(2, "0");
+  return `${valores.year}-${valores.month}`;
+}
+
+// Monta os 12 meses do ano selecionado.
+function criarDadosMensais(vagas: VagaGrafico[], ano: number) {
+  const meses = Array.from({ length: 12 }, (_, indice) => {
+    const mes = String(indice + 1).padStart(2, "0");
+
+    // Utiliza UTC para evitar alterações no mês por causa do fuso horário.
+    const data = new Date(Date.UTC(ano, indice, 15));
 
     return {
       chave: `${ano}-${mes}`,
       mes: data.toLocaleDateString("pt-BR", {
         month: "short",
-        year: "2-digit",
+        timeZone: "UTC",
       }),
       quantidade: 0,
     };
   });
 
-  // Conta as candidaturas por ano e mês.
+  // Conta as vagas cadastradas em cada mês.
   vagas.forEach((vaga) => {
-    if (!vaga.data_candidatura) return;
+    if (!vaga.created_at) return;
 
-    // A data do banco vem no formato YYYY-MM-DD.
-    const chave = vaga.data_candidatura.slice(0, 7);
-    const mesEncontrado = meses.find((mes) => mes.chave === chave);
+    const chave = obterChaveMesBrasil(vaga.created_at);
+
+    const mesEncontrado = meses.find(
+      (mes) => mes.chave === chave
+    );
 
     if (mesEncontrado) {
       mesEncontrado.quantidade += 1;
@@ -97,12 +109,17 @@ function criarDadosMensais(vagas: VagaGrafico[]) {
 
 export default function DashboardGraficos({
   vagas,
+  ano,
 }: DashboardGraficosProps) {
   // Quantidade de vagas por status.
-  const dadosStatus = Object.entries(nomesStatus).map(([status, nome]) => ({
-    nome,
-    quantidade: vagas.filter((vaga) => vaga.status === status).length,
-  }));
+  const dadosStatus = Object.entries(nomesStatus).map(
+    ([status, nome]) => ({
+      nome,
+      quantidade: vagas.filter(
+        (vaga) => vaga.status === status
+      ).length,
+    })
+  );
 
   // Quantidade de vagas por modalidade.
   const contagemModalidade: Record<string, number> = {};
@@ -114,26 +131,29 @@ export default function DashboardGraficos({
       (contagemModalidade[modalidade] ?? 0) + 1;
   });
 
-  const dadosModalidade = Object.entries(contagemModalidade).map(
-    ([modalidade, quantidade]) => ({
-      nome:
-        nomesModalidade[modalidade] ??
-        (modalidade === "NAO_INFORMADA"
-          ? "Não informada"
-          : modalidade),
-      quantidade,
-    })
-  );
+  const dadosModalidade = Object.entries(
+    contagemModalidade
+  ).map(([modalidade, quantidade]) => ({
+    nome:
+      nomesModalidade[modalidade] ??
+      (modalidade === "NAO_INFORMADA"
+        ? "Não informada"
+        : modalidade),
+    quantidade,
+  }));
 
-  // Evolução mensal das candidaturas realizadas.
-  const dadosMensais = criarDadosMensais(vagas);
+  // Evolução mensal das vagas cadastradas no ano selecionado.
+  const dadosMensais = criarDadosMensais(vagas, ano);
 
   if (vagas.length === 0) {
     return (
       <section className="mt-8 rounded-xl border bg-white p-6">
-        <h2 className="text-xl font-bold">Análise das vagas</h2>
+        <h2 className="text-xl font-bold">
+          Análise das vagas - {ano}
+        </h2>
+
         <p className="mt-2 text-gray-600">
-          Cadastre vagas para visualizar seus gráficos.
+          Não existem vagas cadastradas neste ano para gerar os gráficos.
         </p>
       </section>
     );
@@ -141,28 +161,40 @@ export default function DashboardGraficos({
 
   return (
     <section className="mt-8 space-y-6">
-      <h2 className="text-xl font-bold">Análise das vagas</h2>
+      <h2 className="text-xl font-bold">
+        Análise das vagas - {ano}
+      </h2>
 
-      {/* Gráfico de candidaturas realizadas por mês. */}
+      {/* Gráfico de vagas cadastradas por mês. */}
       <article className="rounded-xl border bg-white p-5">
         <h3 className="mb-1 font-semibold">
-          Evolução mensal das candidaturas
+          Evolução mensal das vagas cadastradas
         </h3>
+
         <p className="mb-4 text-sm text-gray-500">
-          Últimos seis meses, considerando a data da candidatura.
+          Distribuição das vagas cadastradas ao longo de {ano}.
         </p>
 
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={dadosMensais}>
               <CartesianGrid strokeDasharray="3 3" />
+
               <XAxis dataKey="mes" />
+
               <YAxis allowDecimals={false} />
-              <Tooltip />
+
+              <Tooltip
+                formatter={(valor) => [
+                  valor,
+                  "Vagas cadastradas",
+                ]}
+              />
+
               <Line
                 type="monotone"
                 dataKey="quantidade"
-                name="Candidaturas"
+                name="Vagas cadastradas"
                 stroke="#2563eb"
                 strokeWidth={3}
                 dot={{ r: 4 }}
@@ -175,16 +207,23 @@ export default function DashboardGraficos({
 
       {/* Gráficos de status e modalidade. */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Gráfico de vagas por status. */}
         <article className="rounded-xl border bg-white p-5">
-          <h3 className="mb-4 font-semibold">Vagas por status</h3>
+          <h3 className="mb-4 font-semibold">
+            Vagas por status
+          </h3>
 
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={dadosStatus}>
                 <CartesianGrid strokeDasharray="3 3" />
+
                 <XAxis dataKey="nome" />
+
                 <YAxis allowDecimals={false} />
+
                 <Tooltip />
+
                 <Bar
                   dataKey="quantidade"
                   name="Quantidade"
@@ -196,8 +235,11 @@ export default function DashboardGraficos({
           </div>
         </article>
 
+        {/* Gráfico de vagas por modalidade. */}
         <article className="rounded-xl border bg-white p-5">
-          <h3 className="mb-4 font-semibold">Vagas por modalidade</h3>
+          <h3 className="mb-4 font-semibold">
+            Vagas por modalidade
+          </h3>
 
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -220,7 +262,9 @@ export default function DashboardGraficos({
                     />
                   ))}
                 </Pie>
+
                 <Tooltip />
+
                 <Legend />
               </PieChart>
             </ResponsiveContainer>
